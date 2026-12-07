@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EmeraldShow Cam</title>
+<style>
+:root { color-scheme: dark; font: 16px system-ui, sans-serif; color: #eef9f4; background: #101714; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { width: min(100% - 2rem, 34rem); margin: clamp(1.25rem, 6vw, 4rem) auto; }
+h1 { margin: 0; font-size: clamp(1.6rem, 7vw, 2.4rem); }
+h2 { margin: 0; font-size: 1.15rem; }
+#status { color: #acd0bf; min-height: 1.5em; }
+section { padding: clamp(1rem, 4vw, 1.5rem); margin: 1rem 0; background: #1b2822; border: 1px solid #375246; border-radius: 1rem; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+button { min-height: 3rem; padding: .5rem 1rem; border: 1px solid #608173; border-radius: .65rem; background: #263d32; color: inherit; font: inherit; font-weight: 650; cursor: pointer; touch-action: manipulation; }
+button[aria-pressed=true] { background: #8ef0bc; color: #103226; }
+button:disabled, input:disabled { opacity: .5; cursor: default; }
+button:focus-visible, input:focus-visible { outline: 3px solid #abefce; outline-offset: 3px; }
+input { width: 100%; margin: .75rem 0; height: 2rem; accent-color: #8ef0bc; }
+output { font-variant-numeric: tabular-nums; color: #a7f3ca; font-weight: 700; }
+.steps button { flex: 1; }
+</style>
+<main>
+<h1>EmeraldShow Cam</h1>
+<p id="status" role="status">Connecting…</p>
+<section class="row">
+<h2>Torch</h2>
+<button id="torch" type="button" aria-pressed="false" disabled>Off</button>
+</section>
+<section>
+<div class="row"><h2><label for="slider">Zoom</label></h2><output id="value" for="slider">1.0×</output></div>
+<input id="slider" type="range" min="1" max="1" step="any" value="1" disabled>
+<div class="row steps">
+<button id="minus" type="button" disabled aria-label="Zoom out">−</button>
+<button id="reset" type="button" disabled>Reset</button>
+<button id="plus" type="button" disabled aria-label="Zoom in">+</button>
+</div>
+</section>
+</main>
+<script>
+const el = id => document.getElementById(id);
+const slider = el('slider'), torch = el('torch'), value = el('value'), status = el('status');
+let state, busy = false, pendingZoom, timer;
+function showZoom(zoom) { value.textContent = Number(zoom).toFixed(1) + '×'; }
+function render(next) {
+  state = next;
+  status.textContent = state.ready ? 'Camera ready' : 'Waiting for camera…';
+  torch.disabled = !state.ready || !state.flash;
+  torch.textContent = !state.flash && state.ready ? 'Unavailable' : state.torch ? 'On' : 'Off';
+  torch.setAttribute('aria-pressed', String(state.torch));
+  slider.max = state.maxZoom;
+  if (pendingZoom === undefined) slider.value = state.zoom;
+  showZoom(slider.value);
+  for (const id of ['slider', 'minus', 'reset', 'plus']) el(id).disabled = !state.ready || state.maxZoom <= 1;
+}
+async function request(command) {
+  if (busy) return;
+  busy = true;
+  try {
+    const response = await fetch(command ? '/api/control?' + command : '/api/state', command ?
+      { method: 'POST', headers: { 'X-Emerald-Control': '1' } } : {});
+    const result = await response.json();
+    if (!response.ok) throw Error(result.error);
+    render(result);
+  } catch (error) {
+    status.textContent = command ? (error.message || 'Control failed') : 'Camera disconnected';
+    if (!command) for (const id of ['torch', 'slider', 'minus', 'reset', 'plus']) el(id).disabled = true;
+  } finally {
+    busy = false;
+    if (pendingZoom !== undefined && !timer) flushZoom();
+  }
+}
+function flushZoom() {
+  timer = undefined;
+  if (busy || pendingZoom === undefined) return;
+  const zoom = pendingZoom;
+  pendingZoom = undefined;
+  request('zoom=' + zoom);
+}
+function setZoom(next) {
+  pendingZoom = Math.max(1, Math.min(state.maxZoom, next));
+  slider.value = pendingZoom;
+  showZoom(pendingZoom);
+  clearTimeout(timer);
+  timer = setTimeout(flushZoom, 120);
+}
+slider.oninput = () => setZoom(Number(slider.value));
+el('minus').onclick = () => setZoom(Number(slider.value) - .25);
+el('plus').onclick = () => setZoom(Number(slider.value) + .25);
+el('reset').onclick = () => setZoom(1);
+torch.onclick = () => request('torch=' + (state.torch ? '0' : '1'));
+request();
+setInterval(() => { if (!timer && pendingZoom === undefined) request(); }, 1800);
+</script>
+</html>
